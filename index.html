@@ -10376,9 +10376,14 @@ function _matchOfertaParaVenta(modeloVenta, ofertas) {
 // =======================================================================
 // VENTAS · render
 // =======================================================================
-// Vendedores oficiales. `desde` (opcional, formato 'yyyy-mm') = mes desde el
-// cual el vendedor está activo; meses anteriores NO lo cuentan ni lo muestran
-// en el ranking (útil para incorporaciones nuevas).
+// Vendedores oficiales.
+// `desde` (opcional, 'yyyy-mm') = primer mes que cuenta; los meses anteriores NO
+//   lo cuentan ni lo muestran en el ranking (para las incorporaciones).
+// `hasta` (opcional, 'yyyy-mm') = ÚLTIMO mes que cuenta, para el que se fue.
+//   Los meses que trabajó quedan intactos con sus números; de ahí en adelante
+//   deja de aparecer, en vez de ocupar un renglón en cero para siempre.
+//   (30/11/2026: hasta ahora no existía y por eso un vendedor dado de baja
+//   seguía listado todos los meses siguientes sin haber vendido nada.)
 const VENDEDORES_OFICIALES = [
   { nombre: 'Jorge Fazzini' },
   { nombre: 'Jose Castro' },
@@ -10386,14 +10391,24 @@ const VENDEDORES_OFICIALES = [
   { nombre: 'Antonio Loisi' },
   { nombre: 'Ines Alonso' },
   { nombre: 'Gisela Buena' },
-  { nombre: 'Tomas Bandiera', desde: '2026-05' },   // entró en mayo
+  { nombre: 'Tomas Bandiera', desde: '2026-05', hasta: '2026-11' },   // mayo a noviembre de 2026
   { nombre: 'Julian Naddeo' },
   { nombre: 'TG' },
 ];
 
 function renderRankingVendedores(delMes, mesKey) {
-  // Filtro los oficiales activos para este mes
-  const activos = VENDEDORES_OFICIALES.filter(v => !v.desde || v.desde <= mesKey);
+  // Quiénes entran al ranking de ESTE mes:
+  //  1) los que estaban en plantilla: ya habían entrado (`desde`) y todavía no
+  //     se habían ido (`hasta`);
+  //  2) MÁS cualquiera que tenga una venta en el mes, aunque esté fuera de esa
+  //     ventana. Es para el caso de borde: una operación cerrada en noviembre
+  //     que se factura en diciembre tiene que quedar a nombre del vendedor y no
+  //     caer en "no reconocidos".
+  // O sea: el que no tiene NADA no ocupa un renglón; el que tiene algo, se ve.
+  const conVenta = new Set(delMes.map(v => v.vendedor).filter(Boolean));
+  const activos = VENDEDORES_OFICIALES.filter(v =>
+    ((!v.desde || v.desde <= mesKey) && (!v.hasta || v.hasta >= mesKey))
+    || conVenta.has(v.nombre));
 
   // Inicializo en 0
   const conteo = {};
