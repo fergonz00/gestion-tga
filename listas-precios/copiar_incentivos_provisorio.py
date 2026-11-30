@@ -17,7 +17,7 @@ y correrlo con --go (hace delete+insert del mes, pisa esta copia).
 Uso:  python copiar_incentivos_provisorio.py [--go]"""
 import json, urllib.request, sys
 
-MES_BASE, MES = "2026-08", "2026-09"
+MES_BASE, MES = "2026-11", "2026-12"
 SUFIJO = " (prov.)"    # marca en la col circular: se copio, no salio circular
 
 pat = None

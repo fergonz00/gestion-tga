@@ -2,6 +2,9 @@
 """Carga una lista PROVISORIA derivada del mes anterior aplicando los aumentos
 que pasa el Gerente Zonal por WhatsApp, mientras VW no manda la lista oficial.
 
+Diciembre 2026 (30-nov): sin lista ni circular todavia; el zonal anticipo los adicionales
+    (aplicar_anticipo_dic26.py) -> lista provisoria al 0% sobre la de noviembre (#900).
+
 Noviembre 2026 (circular 129/26, 3-nov): sin lista nueva -> 0% sobre la #898.
 
 Octubre 2026 (circular 109/26, 24-sep): VW NO mando lista nueva y el zonal no
@@ -37,7 +40,7 @@ EXEC = "https://script.google.com/macros/s/AKfycby13NRmtve2ojB0IMZgFPnKh3HsLSBLD
 # del repo, que es publico). El viejo tga-gestion-... quedo muerto el 18-sep-2026.
 TOKEN = [l.split("=", 1)[1].strip() for l in open(r"C:\proyectos\.secrets\gestion.env", encoding="utf-8")
          if l.startswith("GESTION_SERVER_TOKEN=")][0]
-MES_BASE, MES, LISTA_NUM = "2026-10", "2026-11", 202611
+MES_BASE, MES, LISTA_NUM = "2026-11", "2026-12", 202612
 
 def aumento(nombre_corto):
     """% de aumento de noviembre-26: ninguno. Con la circular 129/26 (3-nov) VW no
