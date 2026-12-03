@@ -3036,6 +3036,17 @@ function renderAdmVentas() {
     const mk = _admMesDe(v);
     cuentaMes[mk] = (cuentaMes[mk] || 0) + 1;
   }
+  // El mes en curso y los 2 siguientes aparecen SIEMPRE, aunque todavía no
+  // tengan carpetas (pedido de Fer 3-12-2026: en diciembre faltaba enero 2027
+  // para ver/planificar lo que se patenta el año que viene).
+  {
+    const [yy, mm] = _mesActualReal().split('-').map(Number);
+    for (let i = 0; i < 3; i++) {
+      const d = new Date(yy, mm - 1 + i, 1);
+      const mk = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+      if (!cuentaMes[mk]) cuentaMes[mk] = 0;
+    }
+  }
   const mesesAdm = Object.keys(cuentaMes).sort().reverse();
   if (!admVentasMes || (admVentasMes !== '__todos__' && mesesAdm.indexOf(admVentasMes) === -1)) {
     const hoy = _mesActualReal();
