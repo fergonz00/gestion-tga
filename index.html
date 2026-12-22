@@ -1836,10 +1836,12 @@ async function oversoft(tabla, qs, opts) {
   return data;
 }
 
-// CSV público del Google Sheet de ofertas (la misma fuente que sincroniza
-// portal-precios hacia su Supabase). No requiere auth y no está afectado por
-// RLS. Cols: modelo, precio_lista, oferta_fyf, stock, dto, colores.
-const PORTAL_OFERTAS_CSV_URL = 'https://docs.google.com/spreadsheets/d/e/2PACX-1vTD40FCkAXCrVNslz1OtxnYm1DRhDulVOHaCxJ81-kiQL17KnfimCOPn3hJDHAvJsF9ROEZdePuRw2E/pub?gid=1432576316&single=true&output=csv';
+// Precio 0km del PORTAL (la misma API que usa baratito.com.ar). Antes se leía una
+// planilla de Google publicada que se había quedado con diciembre; Fer 22-12-2026:
+// "no debería haber planilla, ventas debería estar ok desde el mismo portal".
+// Se usa `oferta_modelo`: precio del modelo en el mes que se vende (enero con
+// "todo patentando enero"), sin el super precio de un chasis puntual.
+const PORTAL_OFERTAS_API_URL = 'https://precios.titogonzalez.online/api/public/ofertas';
 
 // Flete y Formularios: total fijo que la oferta del portal trae incluido.
 // Mirror de la constante FYF en live/Código.js. Desde el 02-10-2026 el FyF
@@ -10281,7 +10283,7 @@ function kpi(label, value, sub, cls) {
 // =======================================================================
 // Después de cargar las ventas, para cada una que todavía no tenga snapshot
 // (no figura en ventasData.baratitoSnapshots): leemos la oferta vigente del
-// portal (Supabase portal_ofertas), calculamos cliente_pago vs baratito_sin_fyf,
+// portal (API pública: precio de enero si se vende patentando enero), calculamos cliente_pago vs baratito_sin_fyf,
 // armamos el snapshot y lo persistimos en la espejo. El primer load tras
 // publicar este feature snapshotea retroactivamente todo lo viejo con la
 // oferta actual; las ventas nuevas se snapshotean con la oferta vigente
@@ -10295,10 +10297,17 @@ async function _fetchPortalOfertas(force) {
       return _portalOfertasCache.ofertas;
     }
   }
-  const res = await fetch(PORTAL_OFERTAS_CSV_URL, { redirect: 'follow' });
-  if (!res.ok) throw new Error('CSV HTTP ' + res.status);
-  const csv = await res.text();
-  const ofertas = _parseOfertasCSV(csv);
+  const res = await fetch(PORTAL_OFERTAS_API_URL);
+  if (!res.ok) throw new Error('Portal HTTP ' + res.status);
+  const data = await res.json();
+  if (!data || !data.ok || !Array.isArray(data.modelos)) throw new Error('Portal: respuesta inválida');
+  const ofertas = [];
+  for (const m of data.modelos) {
+    const modelo = String(m.modelo || '').trim();
+    const oferta = Number(m.oferta_modelo != null ? m.oferta_modelo : m.oferta_fyf) || 0;
+    if (!modelo || !(oferta > 0)) continue;
+    ofertas.push({ key: _normModeloKey(modelo), modelo: modelo, ofertaFyf: oferta });
+  }
   _portalOfertasCache = { ofertas: ofertas, fetchedAt: Date.now() };
   return ofertas;
 }
