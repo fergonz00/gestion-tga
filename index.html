@@ -7143,18 +7143,65 @@ async function repartoElegir() {
   repartoSel = {};
   await _repAccionOptim(vins, 'elegirreparto', { estado_compra: 'elegida' });
 }
-// Paso 2: marcar elegidas como COMPRADAS. Acá sí se arma el texto para mandar a VW
-// y pasan a "Comprado · a conciliar". Sirve para una sola (botón por fila) o todas.
-async function repartoComprarElegidas(vins) {
+// Paso 2: marcar elegidas como COMPRADAS. Fer, 28-12-2026: "no quiero reglas, que
+// siempre me pregunte". Antes de marcarlas abre una ventana con cada auto: precio
+// Baratito (sale al precio del modelo, no se guarda nada en el chasis) o un precio
+// nuevo que escribís (queda FIJO en ese chasis, solo lo ven los vendedores).
+function repartoComprarElegidas(vins) {
   if (!vins || !vins.length) return;
   const sel = repartoData.items.filter(i => vins.indexOf(i.vin) >= 0);
+  if (!sel.length) return;
+  let h = '<div id="repCompraModal" style="position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:flex-start;justify-content:center;overflow:auto;padding:30px 10px">';
+  h += '<div style="background:#fff;border-radius:10px;max-width:980px;width:100%;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.3)">';
+  h += '<h3 style="margin:0 0 4px">¿Con qué precio sale cada auto?</h3>';
+  h += '<p class="reparto-hint" style="margin:0 0 10px">Precio Baratito = el del modelo, el mismo que todos. Precio nuevo = queda fijo en ese chasis (lo ven solo los vendedores, no la web).</p>';
+  h += '<div class="reparto-row" style="margin-bottom:8px;gap:8px"><button class="reparto-link" onclick="repCompraTodas(\'b\')">Todas a precio Baratito</button></div>';
+  h += '<div class="table-wrap"><div class="table-scroll"><table class="reparto-tabla"><thead><tr><th>Modelo</th><th>Color</th><th>Chasis</th><th class="num">Precio Baratito</th><th>Precio</th></tr></thead><tbody>';
+  sel.forEach(it => {
+    const pm = it.precioModelo || {};
+    const of = Number(pm.oferta) || 0;
+    const v = it.vin;
+    h += '<tr><td>' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</td><td>' + escapeHtml(it.color_nombre || '') + '</td>'
+      + '<td class="reparto-vin">' + escapeHtml(v) + '</td><td class="num">' + (of ? fmtPesos(of) : '<span class="reparto-fam">s/precio</span>') + '</td>'
+      + '<td style="white-space:nowrap"><label style="margin-right:10px"><input type="radio" name="repCp_' + v + '" value="b" checked onchange="repCompraModo(\'' + v + '\')"> Baratito</label>'
+      + '<label><input type="radio" name="repCp_' + v + '" value="n" onchange="repCompraModo(\'' + v + '\')"> Nuevo $</label> '
+      + '<input type="text" inputmode="numeric" id="repCpVal_' + v + '" disabled placeholder="' + (of ? fmtPesos(of).replace(/[^0-9.]/g, '') : '') + '" oninput="this.value=this.value.replace(/[^0-9]/g,\'\').replace(/\\B(?=(\\d{3})+(?!\\d))/g,\'.\')" style="width:120px;padding:5px 6px;border:1px solid var(--vw-grey-2);border-radius:6px;text-align:right"></td></tr>';
+  });
+  h += '</tbody></table></div></div>';
+  h += '<div id="repCpErr" class="warn" style="margin-top:8px"></div>';
+  h += '<div class="reparto-row" style="justify-content:flex-end;gap:10px;margin-top:12px">'
+    + '<button class="reparto-link" onclick="repCompraCerrar()">Cancelar</button>'
+    + '<button class="refresh reparto-comprar" onclick=\'repCompraConfirmar(' + JSON.stringify(sel.map(i => i.vin)) + ')\'>Confirmar compra (' + sel.length + ')</button></div>';
+  h += '</div></div>';
+  repCompraCerrar();
+  document.body.insertAdjacentHTML('beforeend', h);
+}
+function repCompraCerrar() { const m = document.getElementById('repCompraModal'); if (m) m.remove(); }
+function repCompraModo(vin) {
+  const r = document.querySelector('input[name="repCp_' + vin + '"]:checked');
+  const inp = document.getElementById('repCpVal_' + vin); if (!inp) return;
+  inp.disabled = !(r && r.value === 'n');
+  if (!inp.disabled) inp.focus(); else inp.value = '';
+}
+function repCompraTodas(modo) {
+  document.querySelectorAll('#repCompraModal input[type=radio][value="' + modo + '"]').forEach(r => { r.checked = true; repCompraModo(r.name.slice(6)); });
+}
+async function repCompraConfirmar(vins) {
+  const precios = {}; const faltan = [];
+  vins.forEach(v => {
+    const r = document.querySelector('input[name="repCp_' + v + '"]:checked');
+    if (r && r.value === 'n') {
+      const n = Number(String((document.getElementById('repCpVal_' + v) || {}).value || '').replace(/[^0-9]/g, ''));
+      if (n >= 1000000) precios[v] = n; else faltan.push(v);
+    }
+  });
+  if (faltan.length) { document.getElementById('repCpErr').textContent = 'Falta el precio nuevo (o está mal) en: ' + faltan.join(', '); return; }
+  repCompraCerrar();
+  const sel = repartoData.items.filter(i => vins.indexOf(i.vin) >= 0);
   repartoCopia = ['Modelo\tChasis (VIN)\tColor'].concat(sel.map(i => i.descripcion + '\t' + i.vin + '\t' + i.color_nombre)).join('\n');
-  // Margen elegido para cada chasis (en fracción, como lo guarda la tabla). El
-  // backend calcula el precio con la lista vigente y lo deja en portal_precios_unidad.
-  const margenes = {};
-  vins.forEach(v => { const m = Number(repartoMargenes[v]); if (m > 0) margenes[v] = m / 100; });
-  await _repAccionOptim(vins, 'comprarreparto', { estado_compra: 'comprado' },
-    Object.keys(margenes).length ? { margenes: margenes } : null);
+  // precios va SIEMPRE (aunque vacío): le dice al backend que se preguntó y que
+  // las que no están van a precio Baratito, sin regla.
+  await _repAccionOptim(vins, 'comprarreparto', { estado_compra: 'comprado' }, { precios: precios });
   vins.forEach(v => { delete repartoMargenes[v]; });
 }
 async function repartoDeshacer(vin) { await _repAccionOptim(vin, 'deshacerreparto', { estado_compra: 'pendiente', comprado_at: null }); }
@@ -7624,20 +7671,15 @@ function repartoElegidasSec(items) {
     return h;
   }
   h += '<p class="reparto-hint">Unidades que elegiste comprar, todavía sin confirmarle a VW. Cuando se las comprás, tocá <strong>Comprada</strong> (o "Marcar todas compradas"): ahí se arma el texto para mandarles y pasan a "Comprado · a conciliar".</p>';
-  h += '<p class="reparto-hint"><strong>Regla fija:</strong> al comprar, cada unidad queda con el margen que tiene hoy su modelo en el Baratito <strong>+ ' + _repMargenExtra().toFixed(1).replace('.0', '') + ' puntos</strong>, sin que tengas que cargar nada. El casillero es sólo para pisarla en un auto puntual; después se puede cambiar desde acá o desde el Baratito.</p>';
+  h += '<p class="reparto-hint">Al marcarlas compradas te pregunta, auto por auto, si van a precio Baratito o con un precio nuevo.</p>';
   const vinsJson = JSON.stringify(eleg.map(i => i.vin));
   h += '<div class="reparto-row" style="margin-bottom:8px"><button class="refresh reparto-comprar" onclick=\'repartoComprarElegidas(' + vinsJson + ')\'>Marcar todas compradas (' + eleg.length + ')</button></div>';
-  // Margen de a varias: tildás las que querés y les ponés el mismo margen de una.
-  // Sin tildar ninguna, "Aplicar" se lo pone a todas las de la lista.
-  h += _repMargenBarra('elegida');
   h += '<div class="table-wrap"><div class="table-scroll"><table class="reparto-tabla"><thead><tr>'
-    + '<th class="reparto-chk"><input type="checkbox" onchange="repMargenSelTodas(\'elegida\', this.checked)" title="Tildar todas"></th>'
     + '<th>Modelo</th><th>Color</th><th>Chasis (VIN)</th><th class="num">Stock</th><th class="num" title="Meses de stock = stock ÷ venta mensual promedio (misma ventana que la sección Rotación: mes en curso + los 3 anteriores)">Meses stock</th>'
-    + '<th class="num" title="Margen con el que se va a vender ESTA unidad. Queda fijado al chasis: cuando la unidad entra a Oversoft, el vendedor ya la cotiza a ese precio. Vacío = usa el precio del modelo.">Margen de esta unidad</th>'
+    + '<th class="num">Precio Baratito</th>'
     + '<th class="num">Acción</th></tr></thead><tbody>';
   eleg.forEach(it => {
     h += '<tr>';
-    h += '<td class="reparto-chk"><input type="checkbox" ' + (repartoMargSel[it.vin] ? 'checked' : '') + ' onchange="repMargenSel(\'' + it.vin + '\', this.checked)"></td>';
     h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div></td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + '</td>';
     h += '<td class="reparto-vin">' + escapeHtml(it.vin) + '</td>';
@@ -7645,7 +7687,7 @@ function repartoElegidasSec(items) {
       : it.stockActual + (it.tieneAntiguedad ? ' <span class="reparto-antig-flag" title="Tenés unidad(es) con +90 días en stock">⏳</span>' : '');
     h += '<td class="num">' + stk + '</td>';
     h += '<td class="num">' + _rotMesesCell(_repMesesStock(it), it.stockActual) + '</td>';
-    h += '<td class="num">' + _repMargenCelda(it) + '</td>';
+    h += '<td class="num">' + (it.precioModelo && Number(it.precioModelo.oferta) ? fmtPesos(Number(it.precioModelo.oferta)) : '<span class="reparto-fam">s/precio</span>') + '</td>';
     h += '<td class="num"><div class="reparto-acc"><button class="refresh reparto-ok" onclick="repartoComprarElegidas([\'' + it.vin + '\'])" title="Marcar comprada: arma el texto para VW y pasa a conciliar">Comprada</button>';
     h += '<button class="reparto-link" onclick="repartoDeshacer(\'' + it.vin + '\')">Volver a pendiente</button></div></td></tr>';
   });

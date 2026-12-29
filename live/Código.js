@@ -5013,9 +5013,44 @@ function marcarComprado(body) {
   // Precio por chasis, listo ANTES de que la unidad entre a Oversoft. REGLA: si
   // no se eligió margen a mano, va el del Baratito de hoy + 2,5 puntos
   // (_repartoMargenExtra). Ver _sembrarPrecioUnidad.
+  // Fer, 28-12-2026: "no quiero reglas, que siempre me pregunte". Al comprar, la
+  // pantalla pregunta auto por auto: precio Baratito (no se guarda nada, sale al
+  // precio del modelo) o un precio nuevo que escribe él (body.precios = {vin:
+  // precio FINAL con FyF}). Ese precio queda FIJO en el chasis (gcia_pct null).
   var precios = 0;
-  try { precios = _sembrarPrecioUnidad(vins, (body && body.margenes) || {}, true); } catch (e) {}
+  if (body && body.precios) {
+    try { precios = _fijarPrecioUnidad(vins, body.precios, body.usuario); } catch (e) {}
+  } else {
+    try { precios = _sembrarPrecioUnidad(vins, (body && body.margenes) || {}, true); } catch (e) {}
+  }
   return { ok: true, comprasVW: sembradas, preciosUnidad: precios };
+}
+
+// Precio FIJO por chasis elegido al comprar. Sin nota: lo que va en la fila lo ve
+// el vendedor, y el porqué del precio es solo de Fer.
+function _fijarPrecioUnidad(vins, precios, usuario) {
+  var conPrecio = vins.filter(function (v) { return Number(precios[v]) > 0; });
+  if (!conPrecio.length) return 0;
+  var rows = _repartoRead('/reparto_vw?select=vin,descripcion,color_codigo&vin=in.(' + _repartoInList(conPrecio) + ')') || [];
+  if (!rows.length) return 0;
+  var coloresDb = {};
+  try { (_repartoRead('/reparto_colores?select=codigo,nombre') || []).forEach(function (c) { coloresDb[c.codigo] = c.nombre; }); } catch (e) {}
+  var colores = Object.assign({}, REPARTO_COLORES_BASE, coloresDb);
+  var now = new Date().toISOString();
+  var payload = rows.map(function (r) {
+    return {
+      serie: _serieDeVin(r.vin), vin: String(r.vin || '').toUpperCase(),
+      modelo: String(r.descripcion || '').trim(),
+      color: colores[r.color_codigo] || String(r.color_codigo || ''),
+      gcia_pct: null, precio: Math.round(Number(precios[r.vin])), precio_calc_at: now,
+      activo: true, origen: 'reparto', comprado_at: now, nota: null,
+      updated_at: now, updated_by: String(usuario || 'compra reparto')
+    };
+  });
+  var hh = { apikey: SUPA_KEY, Authorization: 'Bearer ' + SUPA_KEY, 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' };
+  var res = UrlFetchApp.fetch(SUPA_URL + '/portal_precios_unidad?on_conflict=serie', {
+    method: 'post', headers: hh, payload: JSON.stringify(payload), muteHttpExceptions: true });
+  return res.getResponseCode() < 300 ? payload.length : 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -5057,6 +5092,10 @@ function _precioDeMargen(pctObj, sim) {
 // baratito actual". Se puede cambiar sin deploy con la clave `reparto_margen_extra`
 // en app_config (en puntos: 2.5 = dos puntos y medio).
 var REPARTO_MARGEN_EXTRA_DEFAULT = 0.025;
+function _repartoReglaApagada() {
+  try { return String(_appConfig_('reparto_margen_extra') || '').trim().replace(',', '.') === '0'; } catch (e) { return false; }
+}
+
 function _repartoMargenExtra() {
   try {
     var v = Number(String(_appConfig_('reparto_margen_extra') || '').replace(',', '.'));
@@ -5088,6 +5127,15 @@ function _sembrarPrecioUnidad(vins, margenes, usarDefault) {
       if (m.nombreCorto) { simByNorm[_repartoNtrim(m.nombreCorto)] = m.sim; gciaByNorm[_repartoNtrim(m.nombreCorto)] = Number(m.gananciaPct) || 0; }
     });
   } catch (e) {}
+  // Fer, 28-12-2026: "saca el precio especial en todas". Con reparto_margen_extra = 0 la
+  // regla queda APAGADA: al comprar no se siembra precio propio y la unidad sale al precio
+  // del modelo. Solo se guardan los margenes elegidos a mano.
+  if (usarDefault && _repartoReglaApagada()) {
+    usarDefault = false;
+    conMargen = vins.filter(function (v) { return Number(margenes[v]) > 0; });
+    if (!conMargen.length) return 0;
+    rows = rows.filter(function (r) { return conMargen.indexOf(r.vin) >= 0; });
+  }
   var extra = usarDefault ? _repartoMargenExtra() : 0;
   var now = new Date().toISOString();
   var payload = [];
