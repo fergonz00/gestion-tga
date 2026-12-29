@@ -3370,7 +3370,18 @@ function _cachedBig(key, ttlSec, fresh, fn) {
 // deja calientes en el cache, así el usuario nunca paga el recompute al entrar.
 // Cubre el Resumen completo (stock Oversoft + ventas + patentamientos + compras) +
 // las solapas pesadas. ~30-40s por corrida.
+// Horario del precalentado: lun-sáb 8 a 20 (Argentina). Fuera de eso no corre: el
+// cache 24/7 (2 triggers × 144/día) agotaba la cuota diaria de urlfetch (28-12-2026,
+// "Servicio solicitado demasiadas veces: urlfetch" en Adm. ventas). Fuera de horario
+// el primero que entra paga el camino frío (~45s) y deja el cache tibio.
+function _enHorarioPrecalentado() {
+  const ahora = new Date();
+  const h = parseInt(Utilities.formatDate(ahora, 'America/Argentina/Buenos_Aires', 'H'), 10);
+  const dia = parseInt(Utilities.formatDate(ahora, 'America/Argentina/Buenos_Aires', 'u'), 10); // 1=lun … 7=dom
+  return dia !== 7 && h >= 8 && h < 20;
+}
 function precalentarCache() {
+  if (!_enHorarioPrecalentado()) return;
   // Endpoints grandes (>100KB) → cache chunked. comprasvw ~300KB, ventasv2 ~112KB:
   // con _cached el put fallaba en silencio y NO cacheaban nunca.
   // admventas (~490KB, ~40 fetches a la réplica, ~45s) se calienta en SU PROPIO
@@ -3399,6 +3410,7 @@ function precalentarCache() {
 // admventas es el endpoint más pesado (~490KB, ~45s): trigger propio de 10' para que
 // no compita por el límite de ejecución con comprasvw/ventasv2 y quede siempre tibio.
 function precalentarAdmVentas() {
+  if (!_enHorarioPrecalentado()) return;
   try { _cachedBig('admventas', CACHE_TTL_WARM, true, getAdmVentas); }
   catch (e) { Logger.log('precalentar admventas: ' + e); }
 }
