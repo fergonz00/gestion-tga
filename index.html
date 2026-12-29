@@ -10509,6 +10509,175 @@ function fmtPesosCompact(n) {
 // =======================================================================
 // PATENTAMIENTOS · fetch
 // =======================================================================
+// Patentamientos armado en el navegador desde /api/admventas (gestion-next).
+// Copia FIEL de getPatentamientos() y sus helpers del Apps Script (live/Código.js):
+// alli solo reordenaba la data de getAdmVentas, pero cada pedido gastaba urlfetch
+// de Google y el 28-12-2026 la cuota diaria corto la solapa ("Servicio solicitado
+// demasiadas veces: urlfetch"). Encerrado en una IIFE para no chocar con nombres
+// del resto de la pagina. Si se cambia la regla en el Apps Script, cambiarla aca.
+const patentamientosDesdeAdm = (function () {
+  const PATENTAMIENTOS_MES_MINIMO = '2026-04';
+  const VENDEDORES_OFICIALES = [
+    'Jorge Fazzini', 'Jose Castro', 'Marta Castro', 'Antonio Loisi',
+    'Ines Alonso', 'Gisela Buena', 'Tomas Bandiera', 'Julian Naddeo', 'TG',
+  ];
+  function _norm(s) {
+    return String(s || '').toLowerCase()
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .trim();
+  }
+  function _matchVendedor(raw) {
+    const n = _norm(raw);
+    if (!n) return null;
+    if (/(^|[\s\-.,])tg($|[\s\-.,])/.test(n)) return 'TG';
+    if (/^t\.?\s*g\.?$/.test(n))               return 'TG';
+    if (n.indexOf('maximiliano') >= 0)         return 'TG';
+    if (n.indexOf('cata') >= 0)                return 'TG';
+    if (n.indexOf('fazzini')  >= 0) return 'Jorge Fazzini';
+    if (n.indexOf('loisi')    >= 0) return 'Antonio Loisi';
+    if (n.indexOf('alonso')   >= 0) return 'Ines Alonso';
+    if (n.indexOf('buena')    >= 0) return 'Gisela Buena';
+    if (n.indexOf('bandiera') >= 0) return 'Tomas Bandiera';
+    if (n.indexOf('naddeo') >= 0 || n.indexOf('nadeo') >= 0) return 'Julian Naddeo';
+    if (n.indexOf('castro') >= 0 || n.indexOf('marta') >= 0 || /\bjose\b/.test(n)) {
+      if (n.indexOf('marta') >= 0) return 'Marta Castro';
+      return 'Jose Castro';
+    }
+    return null;
+  }
+  const TIPO_CARPETA_CANON = { TRAD: 'Contado', VW: 'VW', PLAN: 'Plan ahorro', EXTERNO: 'Banco externo' };
+  function _normTipoCarpeta(raw) {
+    const s0 = String(raw || '').trim();
+    if (!s0) return '';
+    const s = s0.toUpperCase()
+      .replace(/[ÁÄÀÂ]/g,'A').replace(/[ÉËÈÊ]/g,'E').replace(/[ÍÏÌÎ]/g,'I')
+      .replace(/[ÓÖÒÔ]/g,'O').replace(/[ÚÜÙÛ]/g,'U');
+    if (/\bTRAD/.test(s) || /\bCONTAD/.test(s))                                               return TIPO_CARPETA_CANON.TRAD;
+    if (/PLAN.*AHORR|AHORR.*PLAN/.test(s))                                                    return TIPO_CARPETA_CANON.PLAN;
+    if (/FRANC[EÉ]S/.test(s))                                                                  return TIPO_CARPETA_CANON.VW;
+    if (/GALI?CI|GALICA|NACION|HSBC|SUPERVIELLE|MACRO|SANTANDER|BBVA|ICBC|PATAGONIA/.test(s)) return TIPO_CARPETA_CANON.EXTERNO;
+    if (/\bVW\b|VOLKSWAGEN/.test(s))                                                          return TIPO_CARPETA_CANON.VW;
+    if (/FI(N|A)A?NA?CI?[AO]/.test(s))                                                        return TIPO_CARPETA_CANON.VW;
+    return s0;
+  }
+  function _normPatenta(raw) {
+    const s = String(raw || '').trim().toUpperCase();
+    if (!s) return '';
+    if (s.indexOf('TG') === 0) return 'TG';
+    if (s.indexOf('CL') === 0) return 'CLIENTE';
+    if (s.indexOf('RE') === 0) return 'REVENTA';
+    return s;
+  }
+  function _normRevPart(raw) {
+    const s = String(raw || '').trim().toUpperCase();
+    if (!s || s === '0' || s === '#N/D') return '';
+    if (s.indexOf('PARTIC') >= 0) return 'PARTICULAR';
+    if (s.indexOf('REVENTA') >= 0 || s === 'RE') return 'REVENTA';
+    return s;
+  }
+  function _dmaFromIso(iso) {
+    const s = String(iso || '').slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+    return s.slice(8, 10) + '/' + s.slice(5, 7) + '/' + s.slice(0, 4);
+  }
+  function _yyyyMm(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  }
+  function _mesLabel(yyyyMm) {
+    const nombres = ['Enero','Febrero','Marzo','Abril','Mayo','Junio','Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+    const [y, m] = yyyyMm.split('-');
+    return nombres[parseInt(m, 10) - 1] + ' ' + y;
+  }
+  return function (adm) {
+    const carpetas = [];
+    const cuentaPorMes = {};
+    const ventas = ((adm && adm.ventas) || []).slice()
+      .sort((a, b) => (a.pvId || 0) - (b.pvId || 0));
+    let num = 0;
+    for (const v of ventas) {
+      const m = v.manual || {};
+      let mesKey, mesKeyOrigen;
+      if (v.especial) {
+        mesKey = null; mesKeyOrigen = 'especial';
+      } else if (v.fechaPatentamiento) {
+        mesKey = String(v.fechaPatentamiento).slice(0, 7);
+        mesKeyOrigen = (v.patOrigen === 'adm') ? 'patmanual' : 'oversoft';
+      } else if (m.mes_patentamiento) {
+        mesKey = String(m.mes_patentamiento).slice(0, 7);
+        mesKeyOrigen = 'adm';
+      } else {
+        mesKey = null; mesKeyOrigen = 'sinmes';
+      }
+      if (mesKey && mesKey < PATENTAMIENTOS_MES_MINIMO) continue;
+      num++;
+      if (mesKey) cuentaPorMes[mesKey] = (cuentaPorMes[mesKey] || 0) + 1;
+      const patentaA  = _normPatenta(m.patenta);
+      let revPart     = _normRevPart(m.reventa_particular);
+      let revPartInfe = false;
+      if (!revPart) {
+        if      (patentaA === 'REVENTA') { revPart = 'REVENTA';    revPartInfe = true; }
+        else if (patentaA === 'CLIENTE') { revPart = 'PARTICULAR'; revPartInfe = true; }
+      }
+      carpetas.push({
+        num:                num,
+        pv:                 v.preventa,
+        serie:              v.serie,
+        mesPatente:         String(m.mes_patentamiento || ''),
+        mesKey:             mesKey,
+        patentaA:           patentaA,
+        admin:              String(m.admin || '').trim().toUpperCase(),
+        tipoCarpeta:        String(m.tipo_carpeta || '').trim().toUpperCase(),
+        tipoCarpetaCanon:   _normTipoCarpeta(m.tipo_carpeta),
+        reventaOParticular: revPart,
+        revPartInferido:    revPartInfe,
+        vendedor:           _matchVendedor(v.vendedor),
+        vendedorRaw:        v.vendedor,
+        cliente:            v.cliente,
+        modelo:             v.modelo,
+        fechaPvIso:         v.fechaPv,
+        fechaPvStr:         _dmaFromIso(v.fechaPv),
+        fechaPatIso:        v.fechaPatentamiento,
+        fechaPatStr:        _dmaFromIso(v.fechaPatentamiento),
+        patentada:          !!v.fechaPatentamiento,
+        mesKeyOrigen:       mesKeyOrigen,
+        patOrigen:          v.patOrigen || '',
+        patDifiere:         !!v.patDifiere,
+        dominio:            v.dominio,
+      });
+    }
+    const meses = Object.keys(cuentaPorMes).sort().reverse().map(k => ({
+      mesKey: k, label: _mesLabel(k), cuenta: cuentaPorMes[k],
+    }));
+    return {
+      carpetas:            carpetas,
+      meses:               meses,
+      mesActual:           _yyyyMm(new Date()),
+      vendedoresOficiales: VENDEDORES_OFICIALES,
+      updatedAt:           (adm && adm.updatedAt) || new Date().toISOString(),
+    };
+  };
+})();
+
+// Trae patentamientos. Motor nuevo (default): /api/admventas de gestion-next y se
+// arma aca (patentamientosDesdeAdm). Si Adm. ventas ya esta cargada en la pagina y no
+// se pidio refrescar, reusa esa data (es la misma y evita un pedido). ?motorviejo=1
+// vuelve al Apps Script (tipo=patentamientos), que gasta la cuota de urlfetch.
+async function _fetchPatentData(forzar) {
+  if (MOTOR_NEXT) {
+    if (!forzar && typeof admVentasData !== 'undefined' && admVentasData && Array.isArray(admVentasData.ventas)) {
+      return patentamientosDesdeAdm(admVentasData);
+    }
+    const res = await fetch(GESTION_NEXT_URL + '/api/admventas?token=' + encodeURIComponent(GESTION_NEXT_TOKEN) + (forzar ? '&fresh=1' : ''));
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const adm = await res.json();
+    if (adm && adm.error) throw new Error(adm.error);
+    return patentamientosDesdeAdm(adm);
+  }
+  const res = await fetch(APPS_SCRIPT_URL + '?token=' + encodeURIComponent(APPS_SCRIPT_TOKEN) + '&tipo=patentamientos' + (forzar ? '&fresh=1' : ''));
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+  return res.json();
+}
+
 async function loadPatentamientos(forzar) {
   if (patentData && !forzar) { renderPatentamientos(); return; }
 
@@ -10541,10 +10710,7 @@ async function loadPatentamientos(forzar) {
   }
 
   try {
-    const url = APPS_SCRIPT_URL + '?token=' + encodeURIComponent(APPS_SCRIPT_TOKEN) + '&tipo=patentamientos' + (forzar ? '&fresh=1' : '');
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
+    const data = await _fetchPatentData(forzar);
     if (data && data.error) throw new Error(data.error);
     patentData = data;
     lsCacheSet('patentamientos', data);
@@ -10574,10 +10740,7 @@ async function loadPatentamientos(forzar) {
 async function _fetchPatentSilent() {
   if (APPS_SCRIPT_URL.indexOf('__APPS_SCRIPT_URL_PENDIENTE__') === 0) return;
   try {
-    const url = APPS_SCRIPT_URL + '?token=' + encodeURIComponent(APPS_SCRIPT_TOKEN) + '&tipo=patentamientos&fresh=1';
-    const res = await fetch(url);
-    if (!res.ok) return;
-    const data = await res.json();
+    const data = await _fetchPatentData(false);
     if (data && data.error) return;
     patentData = data;
     lsCacheSet('patentamientos', data);
