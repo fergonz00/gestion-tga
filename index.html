@@ -6816,10 +6816,36 @@ function _expoSugerenciasHtml(todas) {
 }
 
 // ---------- agregar / sacar / mover (backend accion=expocambio) ----------
+// 28-12-2026: las acciones van a portal-precios (/api/exposicion), no al Apps Script:
+// con la cuota diaria de UrlFetch de Google agotada "Reponer" no andaba.
+async function _expoPost(payload) {
+  const body = new URLSearchParams();
+  body.set('payload', JSON.stringify(Object.assign({ token: APPS_SCRIPT_TOKEN }, payload)));
+  const res = await fetch(PORTAL_EXPOSICION_URL, { method: 'POST', body });
+  let data = null;
+  try { data = await res.json(); } catch (e) {}
+  if (!data) throw new Error('HTTP ' + res.status);
+  if (data.error) throw new Error(data.error);
+  return data;
+}
+// Stock libre para elegir (Reponer / Agregar): de portal-precios (Oversoft directo);
+// si falla, el de la pestaña Stock (Apps Script).
+let expoLibresData = null;
+async function _expoLibres() {
+  if (expoLibresData) return expoLibresData;
+  try {
+    const r = await fetch(PORTAL_EXPOSICION_URL + '?libres=1&token=' + encodeURIComponent(APPS_SCRIPT_TOKEN), { cache: 'no-store' });
+    const j = await r.json();
+    if (r.ok && j && Array.isArray(j.unidades) && j.unidades.length) { expoLibresData = j.unidades; return expoLibresData; }
+  } catch (e) { console.warn('expo libres portal-precios:', e); }
+  if (!oversoftStockData) { try { await loadOversoftStock(false, true); } catch (e) {} }
+  return (oversoftStockData && oversoftStockData.unidades) || [];
+}
+
 async function expoCambio(op, serie, salon) {
   if (!serie) return;
   const u = (exposicionData.unidades || []).find(x => x.serie === serie);
-  const lib = ((oversoftStockData && oversoftStockData.unidades) || []).find(x => x.serie === serie);
+  const lib = (op === 'agregar' ? await _expoLibres() : ((oversoftStockData && oversoftStockData.unidades) || [])).find(x => x.serie === serie);
   const it = expoControl && expoControl.items && expoControl.items.find(i => i.serie === serie);
   const desc = u ? (u.unidad + ' ' + (u.color || '') + ' (' + serie + ')') : lib ? (lib.modelo + ' ' + (lib.color || '') + ' (' + serie + ')') : serie;
   const msg = op === 'sacar' ? '¿Sacar de exposición ' + desc + (u ? ' del salón ' + u.salon : '') + '?\n\nNo manda WhatsApp.'
@@ -6833,11 +6859,8 @@ async function expoCambio(op, serie, salon) {
     else if (it) { const p = it.texto.split(' · '); unidad = p[0] || ''; color = p.length > 2 ? p[1] : ''; }
   }
   try {
-    const body = new URLSearchParams();
-    body.set('payload', JSON.stringify({ token: APPS_SCRIPT_TOKEN, accion: 'expocambio', op, serie, salon: salon || '', unidad, color }));
-    const res = await fetch(APPS_SCRIPT_URL, { method: 'POST', body });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
+    await _expoPost({ accion: 'expocambio', op, serie, salon: salon || '', unidad, color });
+    expoLibresData = null;
     await loadExposicion(true);
     if (expoControl && expoControl.items) await expoControlar();   // re-comparar con lo pegado
   } catch (e) {
@@ -6849,9 +6872,9 @@ async function expoCambio(op, serie, salon) {
 async function abrirReponer(serieVieja) {
   const u = (exposicionData && exposicionData.unidades || []).find(x => x.serie === serieVieja);
   if (!u) { alert('No se encontró la unidad a reponer.'); return; }
-  if (!oversoftStockData) { try { await loadOversoftStock(false); } catch (e) {} }
+  const todasLibres = await _expoLibres();
   const activas = new Set((exposicionData && exposicionData.unidades || []).filter(x => x.activa).map(x => x.serie));
-  let libres = ((oversoftStockData && oversoftStockData.unidades) || []).filter(x => x.serie && !activas.has(x.serie));
+  let libres = todasLibres.filter(x => x.serie && !activas.has(x.serie));
   // De la más vieja en stock a la más nueva (por fecha de compra; las "a recibir" sin fecha al final).
   libres = libres.slice().sort((a, b) => (a.fechaCompraIso || '9999-12-31').localeCompare(b.fechaCompraIso || '9999-12-31'));
   const opts = libres.map(x => {
@@ -6890,15 +6913,12 @@ async function confirmarReponer(serieVieja) {
   const btn = document.getElementById('reponerConfirm');
   if (btn) { btn.disabled = true; btn.textContent = 'Reponiendo…'; }
   try {
-    const body = new URLSearchParams();
-    body.set('payload', JSON.stringify({ token: APPS_SCRIPT_TOKEN, accion: 'reponer',
+    const data = await _expoPost({ accion: 'reponer',
       serie_vieja: serieVieja, serie_nueva: serieNueva,
-      unidad_nueva: unidadNueva, color_nueva: colorNueva }));
-    const res = await fetch(APPS_SCRIPT_URL, { method: 'POST', body: body });
-    const data = await res.json();
-    if (data.error) throw new Error(data.error);
+      unidad_nueva: unidadNueva, color_nueva: colorNueva });
     cerrarReponer();
     exposicionData = null;
+    expoLibresData = null;
     await loadExposicion(true);
     alert(data.avisado ? 'Repuesto ✅ — aviso de WhatsApp enviado a vos, Juan y dlopez.' : 'Repuesto. ⚠️ El WhatsApp no se pudo enviar (revisar luego).');
   } catch (e) {
