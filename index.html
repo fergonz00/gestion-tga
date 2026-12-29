@@ -1842,6 +1842,8 @@ async function oversoft(tabla, qs, opts) {
 // Se usa `oferta_modelo`: precio del modelo en el mes que se vende (enero con
 // "todo patentando enero"), sin el super precio de un chasis puntual.
 const PORTAL_OFERTAS_API_URL = 'https://precios.titogonzalez.online/api/public/ofertas';
+// Stock en exposición sin Google (tabla + estado Oversoft). Pide la sesión firmada.
+const PORTAL_EXPOSICION_URL = 'https://precios.titogonzalez.online/api/exposicion';
 
 // Flete y Formularios: total fijo que la oferta del portal trae incluido.
 // Mirror de la constante FYF en live/Código.js. Desde el 02-10-2026 el FyF
@@ -6558,7 +6560,25 @@ async function loadExposicion(forzar) {
   const wrap = document.getElementById('exposicionContent');
   if (wrap && !exposicionData) wrap.innerHTML = '<div class="empty">Cargando…</div>';
   try {
-    const data = await _fetchJson('exposicion', forzar);
+    // 28-12-2026: primero portal-precios (tabla + Oversoft directo, sin Google). Con la
+    // cuota diaria de UrlFetch agotada el Apps Script devolvía "Failed to fetch".
+    // Si portal-precios falla, cae al camino viejo por el Apps Script.
+    let data = null;
+    try {
+      const r = await fetch(PORTAL_EXPOSICION_URL + '?token=' + encodeURIComponent(APPS_SCRIPT_TOKEN), { cache: 'no-store' });
+      const j = await r.json();
+      if (!r.ok || !j || j.error || !Array.isArray(j.unidades)) throw new Error((j && j.error) || ('HTTP ' + r.status));
+      data = j;
+    } catch (e) { console.warn('expo portal-precios, uso Apps Script:', e); }
+    if (data) {
+      exposicionData = data;
+      renderExposicion();
+      const upd0 = document.getElementById('updatedAtExpo');
+      if (upd0 && data.updatedAt) upd0.textContent = 'Actualizado: ' + new Date(data.updatedAt).toLocaleString('es-AR') + (data.ovOk ? ' · estado real leído de Oversoft' : ' · ⚠️ no se pudo leer Oversoft');
+      if (!oversoftStockData) loadOversoftStock(false, true).then(() => renderExposicion()).catch(() => {});
+      return;
+    }
+    data = await _fetchJson('exposicion', forzar);
     const series = (data.unidades || []).map(u => u.serie).filter(Boolean);
     data.ov = {};
     if (series.length) {
