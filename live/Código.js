@@ -477,6 +477,17 @@ function _ntrimDesc(d) { return _ntrim(String(d || '').replace(/\s+MY\s*\d{2,4}\
 // baratito) o —peor— se cuelga del trim equivocado.
 // Fuentes: la carga de compras de Valeria (compras_vw.modelo_valeria, sale de la
 // factura de VW) y el reparto (reparto_vw.descripcion). Key = serie (últimos 8).
+// Polo Track MY27: VW confirmo (29-12-2026) que TODAS traen el paquete PNT, pero la
+// factura y Oversoft las describen pelada ("BZ31T4 MY27" -> "Polo Track MSI MT").
+// Desde MY27 no existe la pelada: se cuelgan de la fila "+ PNT" del catalogo.
+function _ncFix(cod, nc, catByNorm) {
+  const nom = nc && typeof nc === 'object' ? nc.nombre_corto : nc;
+  if (nom === 'Polo Track MSI MT' && /^BZ31T4\b.*\bMY(20)?(2[7-9]|[3-9]\d)\b/i.test(String(cod || '').trim())) {
+    return catByNorm[_ntrim('Polo Track MSI MT + PNT')] || nc;
+  }
+  return nc;
+}
+
 function _descPorChasis() {
   const out = {};
   try {
@@ -533,7 +544,7 @@ function _oversoftMotorData(catByNorm, catByBaseUnico) {
     const cod = String(codFull || '').trim();
     const d = desc[cod];
     const porDesc = d ? (catByNorm[_ntrim(d)] || null) : null;
-    if (porDesc) return porDesc;
+    if (porDesc) return _ncFix(cod, porDesc, catByNorm);
     const dc = serie ? descChasis[String(serie).trim().toUpperCase()] : null;
     const porChasis = dc ? (catByNorm[_ntrimDesc(dc)] || null) : null;
     if (porChasis) return porChasis;
@@ -1590,7 +1601,7 @@ function getVentasV2(targetMes) {
     if (!incPorMes[r.mes][r.nombre_corto]) incPorMes[r.mes][r.nombre_corto] = {};
     incPorMes[r.mes][r.nombre_corto][r.tipo] = Number(r.monto_civa) || 0;
   }
-  const ncDe = (codFull) => { const d = desc[String(codFull || '').trim()]; return d ? (catByNorm[_ntrim(d)] || null) : null; };
+  const ncDe = (codFull) => { const d = desc[String(codFull || '').trim()]; return d ? _ncFix(codFull, catByNorm[_ntrim(d)] || null, catByNorm) : null; };
 
   // Patentamientos ANTICIPADOS por la adm (adm_ventas.patentada_manual): unidades
   // ya patentadas de verdad que Oversoft no deja marcar porque todavía no las
@@ -2781,7 +2792,7 @@ function getStockUnidades() {
     // — es lo único que desambigua los códigos base compartidos; 3º código base,
     // solo si es único (ej "5URTT4 MY27" → "5URTT4"). Misma cadena que el motor.
     const dc = descChasis[String(u.serie || '').trim().toUpperCase()];
-    const nc = (d ? (catByNorm[_ntrim(d)] || null) : null)
+    const nc = (d ? _ncFix(u.modelo, catByNorm[_ntrim(d)] || null, catByNorm) : null)
             || (dc ? (catByNorm[_ntrimDesc(dc)] || null) : null)
             || (catByBase[_baseCod(u.modelo)] || null);
     const fc = u.fechadepedido ? String(u.fechadepedido).slice(0, 10)
@@ -2841,7 +2852,7 @@ function getAnalisisStock() {
     if (ch.length < 1000) break;
     off += 1000;
   }
-  const ncDe = (codFull) => { const d = desc[String(codFull || '').trim()]; return d ? (catByNorm[_ntrim(d)] || null) : null; };
+  const ncDe = (codFull) => { const d = desc[String(codFull || '').trim()]; return d ? _ncFix(codFull, catByNorm[_ntrim(d)] || null, catByNorm) : null; };
 
   // colorid → descripción
   const colorDe = {};
