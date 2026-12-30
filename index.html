@@ -3995,8 +3995,19 @@ function renderVentasOv() {
     const montoCell = contClickable
       ? '<button onclick="toggleVentasOvCont(\'' + key + '\')" title="' + montoTitle.replace(/"/g, '&quot;') + '" style="border:0;background:none;cursor:pointer;color:inherit;font-weight:600;font-size:12px;padding:0">' + fmtPesos(v.montoFc) + (contPend ? ' <span style="color:#cc3300">●</span>' : ' <span style="color:#0a7a30">✓</span>') + _ar(contAbierto) + '</button>'
       : fmtPesos(v.montoFc);
-    h += '<tr>'
-      + '<td><b>' + escapeHtml(v.preventaNum) + '</b>' + btnCom + revBadge + (v.esAA ? ' <span title="Autoahorro (G-O): no cobra incentivos" style="background:#7a5b00;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">AA</span>' : '') + (v.especial ? ' <span title="PV especial/abierta: excepción manual, no toma incentivos" style="background:#6a1b9a;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">ESP</span>' : '') + (v.emplFabrica ? ' <span title="Venta a empleado de fábrica: la unidad la factura VW. Suma al objetivo de patentamientos pero no deja ganancia (por eso va en $0). Se detecta por el comentario de la PV." style="background:#00437A;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">EMPL. FÁBRICA</span>' : '') + _comisionTGControl(v) + _corpControl(v) + _transfBadge(v) + '</td>'
+    // Vendida sin unidad asignada (pedido de Fer 13-10-2026): fila en rojo y, abajo
+    // de la PV, qué hacer (pedir el VIN tal del reparto, asignar una libre...). La
+    // sugerencia la arma el cron pv-sin-unidad de portal-precios, que además le
+    // avisa a Fer por WhatsApp. Las excepciones (Tera de junio, empleado de
+    // fábrica) van en gris y sin pintar la fila.
+    const su = v.sinUnidad;
+    const suExc = !!(su && su.excepcion);
+    const suBadge = su
+      ? ' <span title="' + escapeHtml(su.sugerencia || '') + '" style="background:' + (suExc ? '#757575' : '#cc0000') + ';color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">SIN UNIDAD' + (suExc ? ' · excepción' : '') + '</span>'
+        + '<div style="font-size:10px;line-height:1.3;margin-top:2px;max-width:260px;color:' + (suExc ? 'var(--vw-grey-3)' : '#cc0000') + '">' + escapeHtml(su.sugerencia || '') + (su.avisada ? ' <i>(avisado por WhatsApp)</i>' : '') + '</div>'
+      : '';
+    h += '<tr' + (su && !suExc ? ' style="background:#fdecea"' : '') + '>'
+      + '<td><b>' + escapeHtml(v.preventaNum) + '</b>' + btnCom + revBadge + (v.esAA ? ' <span title="Autoahorro (G-O): no cobra incentivos" style="background:#7a5b00;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">AA</span>' : '') + (v.especial ? ' <span title="PV especial/abierta: excepción manual, no toma incentivos" style="background:#6a1b9a;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">ESP</span>' : '') + (v.emplFabrica ? ' <span title="Venta a empleado de fábrica: la unidad la factura VW. Suma al objetivo de patentamientos pero no deja ganancia (por eso va en $0). Se detecta por el comentario de la PV." style="background:#00437A;color:#fff;border-radius:8px;padding:1px 6px;font-size:10px;font-weight:700">EMPL. FÁBRICA</span>' : '') + _comisionTGControl(v) + _corpControl(v) + _transfBadge(v) + suBadge + '</td>'
       + '<td>' + _fechaDMA(v.fechaPvIso) + '</td>'
       + '<td>' + escapeHtml(v.modelo) + '</td>'
       + '<td style="font-size:12px;color:var(--vw-grey-3)">' + escapeHtml(v.color || '—') + '</td>'
@@ -7220,6 +7231,17 @@ function repartoCopiar() {
   const b = document.getElementById('repartoBtnCopiar'); if (b) b.textContent = '✓ Copiado';
 }
 
+// Equipamiento distinto de ESE chasis segun circular VW (llantas de lote SE, auxilio...).
+// Lo arma el Apps Script (_equipamientoReparto). Fer 30-12-2026: verlo ANTES de comprar.
+function _repEquipHtml(it) {
+  const eq = (it && it.equip) || [];
+  if (!eq.length) return '';
+  return eq.map(e => '<div style="margin-top:3px;font-size:11px;line-height:1.3;color:#075985;background:#e0f2fe;border:1px solid #bae6fd;border-radius:6px;padding:2px 6px;display:inline-block" title="' + escapeHtml(e.detalle || '') + '">'
+    + '🛞 <b>' + escapeHtml(e.titulo || '') + '</b>'
+    + (e.img ? ' · <a href="' + escapeHtml(e.img) + '" target="_blank" rel="noopener" style="color:#0369a1">foto</a>' : '')
+    + '<div style="color:#334155;font-size:10px">' + escapeHtml(e.detalle || '') + '</div></div>').join('');
+}
+
 function renderReparto() {
   const wrap = document.getElementById('repartoContent');
   if (!wrap) return;
@@ -7680,7 +7702,7 @@ function repartoElegidasSec(items) {
     + '<th class="num">Acción</th></tr></thead><tbody>';
   eleg.forEach(it => {
     h += '<tr>';
-    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div></td>';
+    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div>' + _repEquipHtml(it) + '</td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + '</td>';
     h += '<td class="reparto-vin">' + escapeHtml(it.vin) + '</td>';
     const stk = (it.stockActual == null) ? '<span class="reparto-fam">s/d</span>'
@@ -7733,7 +7755,7 @@ function repartoCompradoSec(items) {
     h += '<tr class="' + rowCls + '">';
     h += '<td class="reparto-chk"><input type="checkbox" ' + (repartoMargSel[it.vin] ? 'checked' : '') + ' onchange="repMargenSel(\'' + it.vin + '\', this.checked)"></td>';
     const sinChasis = it.manual && String(it.vin || '').startsWith('MAN-');
-    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + (it.manual ? ' · <span style="color:#9a7d00">manual</span>' : '') + '</div></td>';
+    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + (it.manual ? ' · <span style="color:#9a7d00">manual</span>' : '') + '</div>' + _repEquipHtml(it) + '</td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + '</td>';
     h += '<td class="reparto-vin">' + (sinChasis ? '<span class="reparto-fam">— sin chasis</span>' : escapeHtml(it.vin)) + '</td>';
     let conc;
@@ -7775,7 +7797,7 @@ function repartoConfirmadosSec(items) {
     const ov = it.oversoft || {};
     h += '<tr class="reparto-tr-ovs">';
     h += '<td class="reparto-chk"><input type="checkbox" ' + (repartoMargSel[it.vin] ? 'checked' : '') + ' onchange="repMargenSel(\'' + it.vin + '\', this.checked)"></td>';
-    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div></td>';
+    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div>' + _repEquipHtml(it) + '</td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + '</td>';
     h += '<td class="reparto-vin">' + escapeHtml(it.vin) + '</td>';
     h += '<td><span class="reparto-est-ok">✓ ' + escapeHtml(ov.modelo || '?') + (ov.serie ? ' · serie ' + escapeHtml(ov.serie) : '') + '</span></td>';
@@ -7844,7 +7866,7 @@ function repartoFiltrar() {
     const compMod = compradasPorModelo[_repModKey(it)] || 0;
     h += '<tr class="' + rowCls + '">';
     h += '<td>' + (it.estado_compra === 'pendiente' ? '<input type="checkbox" ' + (repartoSel[it.vin] ? 'checked' : '') + ' onchange="repartoToggleSel(\'' + it.vin + '\')">' : '') + '</td>';
-    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div></td>';
+    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div>' + _repEquipHtml(it) + '</td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + (it.color_nombre === it.color_codigo ? ' <span class="reparto-fam">(sin nombre)</span>' : '') + '</td>';
     h += '<td class="reparto-vin">' + escapeHtml(it.vin) + '</td>';
     const stockCell = (it.stockActual == null)

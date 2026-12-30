@@ -5419,6 +5419,50 @@ function guardarColoresReparto(body) {
 // Reparto del mes (incluye los OK/confirmados, que el panel muestra en su propia
 // sección y siguen contando) enriquecido con cruce Oversoft + nombres de color
 // + ventas/stock por modelo (motor). Lo consume el panel operativo de gestión.
+// Equipamiento distinto POR CHASIS segun las circulares de producto de VW (Fer, 30-12-2026:
+// "NECESITO SABER ESTAS COSAS ANTES DE COMPRAR LAS UNIDADES NO CUANDO YA LAS COMPRE").
+// Gemelo de portal-precios/src/lib/equipamientoEspecial.ts: si cambia una regla, cambiar las dos.
+// VW marca los lotes especiales con "SE" en la descripcion y un paquete de 3 letras en el codigo.
+//  C98/25: PLJ/PLK/PLM (Gris Volcan) · C22/26: PLR/PLS/PHH · C146/26: auxilio de aleacion Comfortline MY27.
+var EQUIP_IMG_BASE = 'https://precios.titogonzalez.online/equipamiento/';
+var EQUIP_PAQ = {
+  PLJ: { titulo: 'Llantas Aragua 17" (lote especial)', detalle: 'Amarok Comfortline V6 SE: lote Gris Volcan con llantas Aragua 17" en vez de las de serie. Mismo precio.', img: 'aragua17.jpg', circular: 'C98/25' },
+  PLK: { titulo: 'Llantas Rawson 18" (lote especial)', detalle: 'Amarok Highline V6 SE: lote Gris Volcan (600 u.) con llantas Rawson 18" en vez de las de serie. Mismo precio.', img: 'rawson18.jpg', circular: 'C98/25' },
+  PLM: { titulo: 'Llantas Talca 20" (lote especial)', detalle: 'Amarok Extreme V6 SE: lote especial con llantas Talca 20". Mismo precio.', img: 'talca20.jpg', circular: 'C98/25' },
+  PLR: { titulo: 'Llantas Posadas 17" (lote especial)', detalle: 'Amarok Comfortline TDI 4x2 SE: lote de 329 u. con llantas Posadas 17". Mismo precio.', img: 'posadas17.jpg', circular: 'C22/26' },
+  PLS: { titulo: 'Llantas Manaus 18" (lote especial)', detalle: 'Amarok Highline TDI AT 4x2 SE: lote de 227 u. con llantas Manaus 18". Mismo precio.', img: 'manaus18.jpg', circular: 'C22/26' },
+  PHH: { titulo: 'Llantas Talca oscurecidas 20" (lote especial)', detalle: 'Amarok Black Style V6 SE: lote de 113 u. con llantas Talca oscurecidas 20". Mismo precio.', img: 'talca20-oscurecida.jpg', circular: 'C22/26' }
+};
+function _equipamientoReparto(r) {
+  var d = String(r.descripcion || '').toUpperCase().replace(/\s+/g, ' ').trim();
+  var toks = String(r.modelo_codigo || '').toUpperCase().trim().split(/\s+/).slice(1);
+  var out = [];
+  var paq = null;
+  for (var i = 0; i < toks.length; i++) if (EQUIP_PAQ[toks[i]]) { paq = toks[i]; break; }
+  if (!paq && d.indexOf('AMAROK') >= 0 && /\bSE\b/.test(d)) {
+    if (d.indexOf('BLACK STYLE') >= 0) paq = 'PHH';
+    else if (d.indexOf('EXTREME') >= 0) paq = 'PLM';
+    else if (d.indexOf('V6') >= 0 && d.indexOf('HIGHLINE') >= 0) paq = 'PLK';
+    else if (d.indexOf('V6') >= 0 && d.indexOf('COMFORTLINE') >= 0) paq = 'PLJ';
+    else if (d.indexOf('TDI') >= 0 && d.indexOf('HIGHLINE') >= 0) paq = 'PLS';
+    else if (d.indexOf('TDI') >= 0 && d.indexOf('COMFORTLINE') >= 0) paq = 'PLR';
+  }
+  if (paq) { var p = EQUIP_PAQ[paq]; out.push({ codigo: paq, titulo: p.titulo, detalle: p.detalle + ' (' + p.circular + ')', img: EQUIP_IMG_BASE + p.img }); }
+  // C146/26: Amarok Comfortline MY27, auxilio de aleacion desde estos chasis por variante.
+  var serie = String(r.vin || '').toUpperCase().slice(-8);
+  var m = /^VA(\d{6})$/.exec(serie);
+  if (m && d.indexOf('AMAROK') >= 0 && d.indexOf('COMFORTLINE') >= 0) {
+    var n = Number(m[1]), desde = null;
+    if (d.indexOf('V6') >= 0) desde = /\bSE\b/.test(d) ? 4827 : 4573;
+    else if (d.indexOf('TDI') >= 0) desde = /\bMT\b/.test(d) ? 4570 : 4490;
+    if (desde !== null) {
+      if (n >= desde) out.push({ codigo: 'AUX', titulo: 'Auxilio de ALEACION 17"', detalle: 'Comfortline MY27 desde chasis VA00' + desde + ': auxilio con llanta de aleacion en vez de chapa. Sin cambio de precio (C146/26).', img: EQUIP_IMG_BASE + 'auxilio-aleacion17.jpg' });
+      else out.push({ codigo: 'AUX', titulo: 'Auxilio de CHAPA 17"', detalle: 'Chasis anterior al cambio de la C146/26 (desde VA00' + desde + '): auxilio de chapa, no prometer el de aleacion.', img: null });
+    }
+  }
+  return out;
+}
+
 function getReparto() {
   var periodo = _repartoPeriodo();
   var rows = [];
@@ -5595,6 +5639,7 @@ function getReparto() {
       coloresStock: hayStock ? coloresStock : null,
       chasisStock: chasisStock,
       tieneAntiguedad: chasisStock.some(function (c) { return c.viejo; }),
+      equip: _equipamientoReparto(r),
       enOversoft: !!ov, oversoft: ov, diasComprado: dias, manual: esManual,
       // Precio del MODELO hoy + insumos para calcular el precio de un margen
       // objetivo en el front (elegir margen al comprar). `sim.otros` es fracción
