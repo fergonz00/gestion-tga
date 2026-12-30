@@ -7233,6 +7233,21 @@ function repartoCopiar() {
 
 // Equipamiento distinto de ESE chasis segun circular VW (llantas de lote SE, auxilio...).
 // Lo arma el Apps Script (_equipamientoReparto). Fer 30-12-2026: verlo ANTES de comprar.
+// Año de comisión: el año en que VW abrió el pedido en fábrica. NO es el
+// model-year y hay que mirarlo en la fila, no deducirlo del número de comisión
+// (la 246611 es 2025 y la 249649 es 2026, con 3.000 de diferencia). Cuando es
+// anterior al MY va destacado: es el caso que Fer marcó como el más delicado
+// (la Tiguan R-Line TM086608 y 10 de las 12 Taos de diciembre-26).
+function _repComisionHtml(it) {
+  const a = Number(it && it.comision_anio) || 0;
+  if (!a) return '';
+  const my = Number(String(it.my || '').replace(/\D/g, '')) || 0;
+  const viejo = my && a < my;
+  return '<span class="reparto-fam" title="Año de comisión: cuándo VW abrió el pedido en fábrica.'
+    + (viejo ? ' Es anterior al model-year de la unidad.' : '') + '"'
+    + (viejo ? ' style="color:#b45309;font-weight:600"' : '') + '>com. ' + a + '</span>';
+}
+
 function _repEquipHtml(it) {
   const eq = (it && it.equip) || [];
   if (!eq.length) return '';
@@ -7866,7 +7881,7 @@ function repartoFiltrar() {
     const compMod = compradasPorModelo[_repModKey(it)] || 0;
     h += '<tr class="' + rowCls + '">';
     h += '<td>' + (it.estado_compra === 'pendiente' ? '<input type="checkbox" ' + (repartoSel[it.vin] ? 'checked' : '') + ' onchange="repartoToggleSel(\'' + it.vin + '\')">' : '') + '</td>';
-    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + '</div>' + _repEquipHtml(it) + '</td>';
+    h += '<td><div class="reparto-modelo">' + escapeHtml((it.descripcion || '').replace(/^VW /, '')) + '</div><div class="reparto-fam">' + escapeHtml(it.familia || '') + (it.comision_anio ? ' · ' : '') + _repComisionHtml(it) + '</div>' + _repEquipHtml(it) + '</td>';
     h += '<td>' + escapeHtml(it.color_nombre || '') + (it.color_nombre === it.color_codigo ? ' <span class="reparto-fam">(sin nombre)</span>' : '') + '</td>';
     h += '<td class="reparto-vin">' + escapeHtml(it.vin) + '</td>';
     const stockCell = (it.stockActual == null)

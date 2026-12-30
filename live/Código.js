@@ -5467,7 +5467,11 @@ function getReparto() {
   var periodo = _repartoPeriodo();
   var rows = [];
   try {
-    rows = _repartoRead('/reparto_vw?select=vin,canal,zona,centrega,modelo_codigo,my,familia,descripcion,color_codigo,comision,status,estado_compra,comprado_at&periodo=eq.' + periodo) || [];
+    // comision_anio: el AÑO de comision NO es el model year. La Tiguan R-Line
+    // TM086608 es comision 2025 y MY2026, igual que 10 de las 12 Taos de
+    // diciembre-26. Solo lo trae el mail de VW, nunca la factura, y Fer lo mira
+    // para decidir que compra: por eso va en la fila.
+    rows = _repartoRead('/reparto_vw?select=vin,canal,zona,centrega,modelo_codigo,my,familia,descripcion,color_codigo,comision,comision_anio,status,estado_compra,comprado_at&periodo=eq.' + periodo) || [];
   } catch (e) {}
 
   var coloresDb = {};
